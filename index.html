@@ -1,0 +1,663 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <title>FortLite – Open Field Demo</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #020617;
+      overflow: hidden;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: #e5e7eb;
+    }
+    #gameCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      background: #020617;
+    }
+    #hud {
+      position: fixed;
+      top: 10px;
+      left: 10px;
+      padding: 8px 12px;
+      background: rgba(15,23,42,0.85);
+      border-radius: 10px;
+      font-size: 13px;
+      line-height: 1.4;
+      pointer-events: none;
+      box-shadow: 0 8px 20px rgba(0,0,0,0.5);
+      min-width: 160px;
+    }
+    #hud .row {
+      display: flex;
+      align-items: baseline;
+      gap: 4px;
+    }
+    #hud .row.small {
+      margin-top: 4px;
+      font-size: 11px;
+      color: #9ca3af;
+    }
+    #hud .label {
+      color: #9ca3af;
+    }
+    #hud .value {
+      font-weight: 700;
+      color: #f9fafb;
+    }
+    #hud .unit {
+      color: #9ca3af;
+      font-size: 12px;
+    }
+
+    #hud-bottom-right {
+      position: fixed;
+      bottom: 10px;
+      right: 10px;
+      padding: 8px 12px;
+      background: rgba(15,23,42,0.85);
+      border-radius: 10px;
+      font-size: 12px;
+      pointer-events: none;
+      box-shadow: 0 8px 20px rgba(0,0,0,0.5);
+    }
+
+    .overlay {
+      position: fixed;
+      inset: 0;
+      background: radial-gradient(circle at top, rgba(15,23,42,0.96), rgba(3,7,18,0.98));
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 20;
+    }
+    .overlay.hidden {
+      display: none;
+    }
+    .overlay-inner {
+      max-width: 480px;
+      width: 90%;
+      padding: 24px 20px 20px;
+      border-radius: 18px;
+      background: rgba(15,23,42,0.95);
+      border: 1px solid rgba(148,163,184,0.5);
+      box-shadow: 0 25px 60px rgba(0,0,0,0.75);
+      text-align: center;
+    }
+    .overlay-inner h1 {
+      margin: 0 0 6px;
+      font-size: 26px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+    .overlay-inner p {
+      margin: 4px 0;
+      font-size: 14px;
+      color: #cbd5f5;
+    }
+    .overlay-inner p.hint {
+      margin-top: 10px;
+      font-size: 12px;
+      color: #9ca3af;
+    }
+    .overlay-inner button {
+      margin-top: 14px;
+      border-radius: 999px;
+      border: none;
+      padding: 8px 22px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      background: radial-gradient(circle at top, #22c55e, #16a34a);
+      color: #f9fafb;
+      box-shadow: 0 12px 30px rgba(22,163,74,0.6);
+    }
+    .overlay-inner button:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 16px 40px rgba(22,163,74,0.7);
+    }
+
+    @media (max-width: 640px) {
+      #hud {
+        font-size: 12px;
+        padding: 6px 9px;
+      }
+      .overlay-inner h1 {
+        font-size: 22px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="gameCanvas"></canvas>
+
+  <div id="hud">
+    <div class="row">
+      <span class="label">HP:</span><span id="hudHp" class="value">100</span>
+    </div>
+    <div class="row">
+      <span class="label">Shield:</span><span id="hudShield" class="value">0</span>
+    </div>
+    <div class="row">
+      <span class="label">Loot:</span><span id="hudLoot" class="value">0</span>
+    </div>
+    <div class="row">
+      <span class="label">Zone:</span><span id="hudZone" class="value">Safe</span>
+    </div>
+    <div class="row small">
+      W/A/S/D oder Pfeiltasten · SPACE = Dash · ESC = Pause
+    </div>
+  </div>
+
+  <div id="hud-bottom-right">
+    <div id="hudInfoText">Drop auf der Insel ...</div>
+  </div>
+
+  <div id="menuOverlay" class="overlay">
+    <div class="overlay-inner">
+      <h1>FortLite</h1>
+      <p>Third-Person Open Field – inspiriert von Fortnite.</p>
+      <p class="hint">
+        Große Insel, Hindernisse, Loot-Kisten.<br />
+        Der Charakter läuft frei über die Map, Kamera folgt leicht verzögert.
+      </p>
+      <button id="btnStart">Match starten</button>
+    </div>
+  </div>
+
+  <script>
+    // ========================
+    // CONFIG
+    // ========================
+    const CONFIG = {
+      WORLD_W: 120,             // Größe der Insel (Tiles)
+      WORLD_H: 120,
+      TILE_SIZE: 40,            // Darstellungsgröße am Screen (wird skaliert)
+      PLAYER_BASE_SPEED: 7.0,
+      PLAYER_DASH_SPEED: 14.0,
+      PLAYER_ACCEL: 25.0,
+      PLAYER_FRICTION: 18.0,
+      CAMERA_LERP: 0.12,
+      NUM_BUILDINGS: 60,
+      NUM_TREES: 80,
+      NUM_LOOT: 35,
+      STORM_RADIUS_START: 55,   // in Tiles
+      STORM_SHRINK_TIME: 180,   // Sekunden bis Minimale Zone
+      STORM_MIN_RADIUS: 12,
+      DAMAGE_PER_SEC_OUTSIDE: 5
+    };
+
+    // ========================
+    // STATE
+    // ========================
+    const state = {
+      canvas: null,
+      ctx: null,
+      width: 0,
+      height: 0,
+      world: {
+        tiles: [],
+        buildings: [],
+        trees: [],
+        loot: []
+      },
+      player: {
+        x: 0, y: 0,
+        vx: 0, vy: 0,
+        angle: 0,
+        speed: 0,
+        hp: 100,
+        shield: 0,
+        loot: 0,
+        dashTimer: 0,
+      },
+      camera: {
+        x: 0, y: 0
+      },
+      keys: { up:false, down:false, left:false, right:false, dash:false, pause:false },
+      time: {
+        last: 0,
+        delta: 0,
+        total: 0
+      },
+      storm: {
+        centerX: CONFIG.WORLD_W / 2,
+        centerY: CONFIG.WORLD_H / 2,
+        radius: CONFIG.STORM_RADIUS_START
+      },
+      hud: {},
+      overlayVisible: true,
+      gameOver: false,
+      paused: false
+    };
+
+    // ========================
+    // UTILS
+    // ========================
+    function clamp(v, min, max){ return v < min ? min : (v > max ? max : v); }
+    function lerp(a,b,t){ return a + (b-a)*t; }
+    function wrapAngle(a){ return Math.atan2(Math.sin(a), Math.cos(a)); }
+
+    let rndSeed = 1234567;
+    function rndSetSeed(s){ rndSeed = s>>>0; }
+    function rnd(){
+      let x = rndSeed;
+      x ^= x << 13;
+      x ^= x >>> 17;
+      x ^= x << 5;
+      rndSeed = x>>>0;
+      return rndSeed / 0xffffffff;
+    }
+    function rndRange(min,max){ return min + (max-min)*rnd(); }
+    function rndInt(min,max){ return Math.floor(rndRange(min,max+1)); }
+
+    // ========================
+    // INPUT
+    // ========================
+    window.addEventListener("keydown", e=>{
+      if (e.code === "KeyW" || e.code === "ArrowUp") state.keys.up = true;
+      if (e.code === "KeyS" || e.code === "ArrowDown") state.keys.down = true;
+      if (e.code === "KeyA" || e.code === "ArrowLeft") state.keys.left = true;
+      if (e.code === "KeyD" || e.code === "ArrowRight") state.keys.right = true;
+      if (e.code === "Space") state.keys.dash = true;
+      if (e.code === "Escape") {
+        state.paused = !state.paused;
+        toggleOverlay(state.paused);
+      }
+    });
+    window.addEventListener("keyup", e=>{
+      if (e.code === "KeyW" || e.code === "ArrowUp") state.keys.up = false;
+      if (e.code === "KeyS" || e.code === "ArrowDown") state.keys.down = false;
+      if (e.code === "KeyA" || e.code === "ArrowLeft") state.keys.left = false;
+      if (e.code === "KeyD" || e.code === "ArrowRight") state.keys.right = false;
+      if (e.code === "Space") state.keys.dash = false;
+    });
+
+    // ========================
+    // WORLD GENERATION
+    // ========================
+    function initWorld(){
+      const tiles = [];
+      for(let y=0;y<CONFIG.WORLD_H;y++){
+        const row = [];
+        for(let x=0;x<CONFIG.WORLD_W;x++){
+          row.push(0); // 0 = Wiese / Boden
+        }
+        tiles.push(row);
+      }
+      state.world.tiles = tiles;
+
+      // Buildings
+      const buildings = [];
+      let tries = 0;
+      while(buildings.length < CONFIG.NUM_BUILDINGS && tries < 5000){
+        tries++;
+        const w = rndInt(2,4);
+        const h = rndInt(2,4);
+        const x = rndInt(2, CONFIG.WORLD_W - w - 2);
+        const y = rndInt(2, CONFIG.WORLD_H - h - 2);
+        buildings.push({x,y,w,h});
+      }
+      state.world.buildings = buildings;
+
+      // Trees
+      const trees = [];
+      for(let i=0;i<CONFIG.NUM_TREES;i++){
+        const x = rndRange(2, CONFIG.WORLD_W-2);
+        const y = rndRange(2, CONFIG.WORLD_H-2);
+        trees.push({x,y});
+      }
+      state.world.trees = trees;
+
+      // Loot
+      const loot = [];
+      for(let i=0;i<CONFIG.NUM_LOOT;i++){
+        const x = rndRange(5, CONFIG.WORLD_W-5);
+        const y = rndRange(5, CONFIG.WORLD_H-5);
+        loot.push({x,y,active:true});
+      }
+      state.world.loot = loot;
+
+      // Player Start (Mitte der Map)
+      state.player.x = CONFIG.WORLD_W / 2;
+      state.player.y = CONFIG.WORLD_H / 2;
+      state.camera.x = state.player.x;
+      state.camera.y = state.player.y;
+
+      // Storm
+      state.storm.centerX = CONFIG.WORLD_W/2;
+      state.storm.centerY = CONFIG.WORLD_H/2;
+      state.storm.radius = CONFIG.STORM_RADIUS_START;
+    }
+
+    // Collision: Buildings sind solide
+    function isBlocked(x,y){
+      if (x<0 || y<0 || x>=CONFIG.WORLD_W || y>=CONFIG.WORLD_H) return true;
+      for(const b of state.world.buildings){
+        if (x > b.x && x < b.x + b.w &&
+            y > b.y && y < b.y + b.h) return true;
+      }
+      return false;
+    }
+
+    // ========================
+    // STORM / ZONE
+    // ========================
+    function updateStorm(dt){
+      const t = clamp(state.time.total / CONFIG.STORM_SHRINK_TIME, 0, 1);
+      const startR = CONFIG.STORM_RADIUS_START;
+      const endR = CONFIG.STORM_MIN_RADIUS;
+      state.storm.radius = startR + (endR - startR) * t;
+    }
+
+    function inZone(px,py){
+      const dx = px - state.storm.centerX;
+      const dy = py - state.storm.centerY;
+      const dist = Math.hypot(dx,dy);
+      return dist <= state.storm.radius;
+    }
+
+    // ========================
+    // PLAYER UPDATE
+    // ========================
+    function updatePlayer(dt){
+      const p = state.player;
+      if (state.gameOver) return;
+
+      // Richtung / Input
+      let dirX = 0, dirY = 0;
+      if (state.keys.up) dirY -= 1;
+      if (state.keys.down) dirY += 1;
+      if (state.keys.left) dirX -= 1;
+      if (state.keys.right) dirX += 1;
+
+      let len = Math.hypot(dirX,dirY);
+      if (len > 0){
+        dirX /= len; dirY /= len;
+        // Richtung, in die er "schaut"
+        p.angle = Math.atan2(dirY, dirX);
+      }
+
+      // Dash
+      let targetSpeed = CONFIG.PLAYER_BASE_SPEED;
+      if (state.keys.dash){
+        targetSpeed = CONFIG.PLAYER_DASH_SPEED;
+      }
+
+      // Beschleunigung in Bewegungsrichtung
+      if (len > 0){
+        const desiredVx = dirX * targetSpeed;
+        const desiredVy = dirY * targetSpeed;
+        p.vx = lerp(p.vx, desiredVx, clamp(CONFIG.PLAYER_ACCEL * dt, 0, 1));
+        p.vy = lerp(p.vy, desiredVy, clamp(CONFIG.PLAYER_ACCEL * dt, 0, 1));
+      } else {
+        // Reibung
+        p.vx = lerp(p.vx, 0, clamp(CONFIG.PLAYER_FRICTION * dt, 0, 1));
+        p.vy = lerp(p.vy, 0, clamp(CONFIG.PLAYER_FRICTION * dt, 0, 1));
+      }
+
+      let newX = p.x + p.vx * dt;
+      let newY = p.y + p.vy * dt;
+
+      // Collision
+      if (!isBlocked(newX, p.y)) p.x = newX;
+      else p.vx = 0;
+      if (!isBlocked(p.x, newY)) p.y = newY;
+      else p.vy = 0;
+
+      // Loot einsammeln
+      for(const chest of state.world.loot){
+        if (!chest.active) continue;
+        const d = Math.hypot(chest.x - p.x, chest.y - p.y);
+        if (d < 1.2){
+          chest.active = false;
+          p.loot++;
+          // minimaler Shield/HP-Boost, wie Mini-Potion
+          if (p.shield < 50) p.shield = clamp(p.shield + 10, 0, 100);
+          else p.hp = clamp(p.hp + 5, 0, 100);
+        }
+      }
+
+      // Storm Damage
+      if (!inZone(p.x, p.y)){
+        p.hp -= CONFIG.DAMAGE_PER_SEC_OUTSIDE * dt;
+        if (p.hp <= 0){
+          p.hp = 0;
+          state.gameOver = true;
+          setHudInfo("Eliminiert durch die Storm… ESC = Menu, F5 = Neustart.");
+        }
+      }
+    }
+
+    // ========================
+    // CAMERA UPDATE
+    // ========================
+    function updateCamera(dt){
+      const cam = state.camera;
+      const p = state.player;
+      // Kamera soll dem Spieler folgen, aber nicht 1:1 (Smooth Follow),
+      // damit es sich nicht nach "fester Mittelpunkts-Kamera" anfühlt.
+      cam.x = lerp(cam.x, p.x, CONFIG.CAMERA_LERP);
+      cam.y = lerp(cam.y, p.y, CONFIG.CAMERA_LERP);
+      // Begrenzung auf Welt
+      cam.x = clamp(cam.x, 0, CONFIG.WORLD_W);
+      cam.y = clamp(cam.y, 0, CONFIG.WORLD_H);
+    }
+
+    // ========================
+    // HUD
+    // ========================
+    function initHud(){
+      state.hud.hp = document.getElementById("hudHp");
+      state.hud.shield = document.getElementById("hudShield");
+      state.hud.loot = document.getElementById("hudLoot");
+      state.hud.zone = document.getElementById("hudZone");
+      state.hud.infoText = document.getElementById("hudInfoText");
+    }
+
+    function setHudInfo(text){
+      if (state.hud.infoText) state.hud.infoText.textContent = text;
+    }
+
+    function updateHud(){
+      const p = state.player;
+      state.hud.hp.textContent = p.hp.toFixed(0);
+      state.hud.shield.textContent = p.shield.toFixed(0);
+      state.hud.loot.textContent = p.loot.toString();
+      const inside = inZone(p.x, p.y);
+      state.hud.zone.textContent = inside ? "Safe" : "Storm!";
+    }
+
+    // ========================
+    // RENDERING
+    // ========================
+    function resizeCanvas(){
+      state.canvas.width = window.innerWidth;
+      state.canvas.height = window.innerHeight;
+      state.width = state.canvas.width;
+      state.height = state.canvas.height;
+    }
+
+    function worldToScreen(wx,wy){
+      const cam = state.camera;
+      const scale = CONFIG.TILE_SIZE;
+      const sx = (wx - cam.x) * scale + state.width/2;
+      const sy = (wy - cam.y) * scale + state.height/2;
+      return {x:sx, y:sy};
+    }
+
+    function render(){
+      const ctx = state.ctx;
+      const w = state.width, h = state.height;
+
+      // Hintergrund (Bodenfläche)
+      ctx.fillStyle = "#020617";
+      ctx.fillRect(0,0,w,h);
+
+      // Gras / Insel
+      const scale = CONFIG.TILE_SIZE;
+      const tiles = state.world.tiles;
+      const cam = state.camera;
+
+      // Sichtbare Range in Welt-Koordinaten
+      const viewRadiusTilesX = (w/scale)/2 + 2;
+      const viewRadiusTilesY = (h/scale)/2 + 2;
+      const minX = Math.floor(cam.x - viewRadiusTilesX);
+      const maxX = Math.ceil (cam.x + viewRadiusTilesX);
+      const minY = Math.floor(cam.y - viewRadiusTilesY);
+      const maxY = Math.ceil (cam.y + viewRadiusTilesY);
+
+      for(let ty=minY; ty<=maxY; ty++){
+        for(let tx=minX; tx<=maxX; tx++){
+          if (tx<0||ty<0||tx>=CONFIG.WORLD_W||ty>=CONFIG.WORLD_H) continue;
+          const screen = worldToScreen(tx+0.5, ty+0.5);
+          // Boden-Farbvariation
+          const noise = ((tx*37 + ty*17) % 20) / 20;
+          const g = 90 + Math.floor(noise*40);
+          const b = 60 + Math.floor(noise*20);
+          ctx.fillStyle = `rgb(22,${g},${b})`;
+          ctx.fillRect(screen.x-scale/2, screen.y-scale/2, scale, scale);
+        }
+      }
+
+      // Storm-Kreis
+      const zoneCenter = worldToScreen(state.storm.centerX, state.storm.centerY);
+      ctx.beginPath();
+      ctx.arc(zoneCenter.x, zoneCenter.y, state.storm.radius * scale, 0, Math.PI*2);
+      ctx.strokeStyle = "rgba(96,165,250,0.45)";
+      ctx.lineWidth = 3;
+      ctx.stroke();
+
+      // Buildings
+      for(const b of state.world.buildings){
+        const topLeft = worldToScreen(b.x, b.y);
+        const bw = b.w*scale;
+        const bh = b.h*scale;
+        ctx.fillStyle = "#1f2937";
+        ctx.fillRect(topLeft.x, topLeft.y, bw, bh);
+        ctx.strokeStyle = "rgba(148,163,184,0.7)";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(topLeft.x, topLeft.y, bw, bh);
+      }
+
+      // Trees
+      for(const t of state.world.trees){
+        const s = worldToScreen(t.x, t.y);
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, scale*0.45, 0, Math.PI*2);
+        ctx.fillStyle = "#16a34a";
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, scale*0.25, 0, Math.PI*2);
+        ctx.fillStyle = "#22c55e";
+        ctx.fill();
+      }
+
+      // Loot
+      for(const chest of state.world.loot){
+        if (!chest.active) continue;
+        const s = worldToScreen(chest.x, chest.y);
+        const size = scale*0.5;
+        ctx.fillStyle = "#fbbf24";
+        ctx.fillRect(s.x-size/2, s.y-size/2, size, size);
+        ctx.fillStyle = "#92400e";
+        ctx.fillRect(s.x-size/2, s.y-size*0.1, size, size*0.4);
+      }
+
+      // Player
+      const p = state.player;
+      const ps = worldToScreen(p.x, p.y);
+      const r = scale*0.4;
+      // Körper
+      ctx.beginPath();
+      ctx.arc(ps.x, ps.y, r, 0, Math.PI*2);
+      ctx.fillStyle = "#3b82f6";
+      ctx.fill();
+      // Blickrichtung (kleines Dreieck)
+      const angle = p.angle;
+      const hx = Math.cos(angle)*r*1.0;
+      const hy = Math.sin(angle)*r*1.0;
+      ctx.beginPath();
+      ctx.moveTo(ps.x + hx, ps.y + hy);
+      ctx.lineTo(ps.x + Math.cos(angle + 2.5)*r*0.9, ps.y + Math.sin(angle + 2.5)*r*0.9);
+      ctx.lineTo(ps.x + Math.cos(angle - 2.5)*r*0.9, ps.y + Math.sin(angle - 2.5)*r*0.9);
+      ctx.closePath();
+      ctx.fillStyle = "#1d4ed8";
+      ctx.fill();
+
+      // Wenn Game Over, Text
+      if (state.gameOver){
+        ctx.fillStyle = "rgba(0,0,0,0.65)";
+        ctx.fillRect(0,0,w,h);
+        ctx.fillStyle = "#f9fafb";
+        ctx.textAlign = "center";
+        ctx.font = "26px system-ui";
+        ctx.fillText("Du wurdest eliminiert!", w/2, h/2 - 10);
+        ctx.font = "16px system-ui";
+        ctx.fillText("ESC = Menu · F5 = Seite neu laden", w/2, h/2 + 20);
+      }
+    }
+
+    // ========================
+    // OVERLAY
+    // ========================
+    function toggleOverlay(show){
+      const overlay = document.getElementById("menuOverlay");
+      if (show){
+        overlay.classList.remove("hidden");
+      } else {
+        overlay.classList.add("hidden");
+      }
+      state.overlayVisible = show;
+    }
+
+    // ========================
+    // LOOP
+    // ========================
+    function gameLoop(ts){
+      if (!state.time.last) state.time.last = ts;
+      const dt = Math.min((ts - state.time.last)/1000, 0.05);
+      state.time.last = ts;
+      if (!state.paused && !state.overlayVisible){
+        state.time.total += dt;
+        updateStorm(dt);
+        updatePlayer(dt);
+        updateCamera(dt);
+        updateHud();
+      }
+      render();
+      requestAnimationFrame(gameLoop);
+    }
+
+    // ========================
+    // INIT
+    // ========================
+    function init(){
+      state.canvas = document.getElementById("gameCanvas");
+      state.ctx = state.canvas.getContext("2d");
+      resizeCanvas();
+      window.addEventListener("resize", resizeCanvas);
+      rndSetSeed(Date.now() & 0xffffffff);
+      initWorld();
+      initHud();
+      setHudInfo("Bereit zum Drop. Drücke „Match starten“.");
+      // Startbutton
+      const btnStart = document.getElementById("btnStart");
+      btnStart.addEventListener("click", ()=>{
+        state.paused = false;
+        toggleOverlay(false);
+        setHudInfo("Du bist gelandet. Sammle Loot, bleib in der Zone.");
+      });
+      requestAnimationFrame(gameLoop);
+    }
+
+    document.addEventListener("DOMContentLoaded", init);
+  </script>
+</body>
+</html>
